@@ -5,10 +5,155 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+use base64::Engine as _;
+
 mod gmail;
 
 const TRAY_TOGGLE_EVENT: &str = "todobar-tray-toggle";
 const TRAY_SETTINGS_EVENT: &str = "todobar-tray-settings";
+
+#[derive(serde::Serialize)]
+pub struct StartMenuApp {
+    pub name: String,
+    pub path: String,
+}
+
+fn collect_shortcut_paths(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+
+        if path.is_dir() {
+            collect_shortcut_paths(&path, out);
+        } else if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn start_menu_program_dirs() -> Vec<std::path::PathBuf> {
+    [
+        std::env::var("ProgramData").ok().map(|program_data| {
+            std::path::PathBuf::from(program_data)
+                .join("Microsoft/Windows/Start Menu/Programs")
+        }),
+        std::env::var("APPDATA").ok().map(|app_data| {
+            std::path::PathBuf::from(app_data)
+                .join("Microsoft/Windows/Start Menu/Programs")
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[tauri::command]
+async fn list_start_menu_apps() -> Vec<StartMenuApp> {
+    let mut shortcut_paths: Vec<std::path::PathBuf> = Vec::new();
+
+    for dir in start_menu_program_dirs() {
+        collect_shortcut_paths(&dir, &mut shortcut_paths);
+    }
+
+    let mut seen_names: std::collections::HashMap<String, ()> =
+        std::collections::HashMap::new();
+    let mut apps: Vec<StartMenuApp> = Vec::new();
+
+    for path in shortcut_paths {
+        let Some(file_stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+
+        let key = file_stem.to_lowercase();
+
+        if seen_names.insert(key, ()).is_none() {
+            apps.push(StartMenuApp {
+                name: file_stem.to_string(),
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+    }
+
+    apps.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    apps
+}
+
+#[tauri::command]
+async fn open_app_path(path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(&path);
+
+    if !target.exists() {
+        return Err("file not found".to_string());
+    }
+
+    let extension = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if extension != "lnk" && extension != "exe" {
+        return Err("only .lnk and .exe can be launched".to_string());
+    }
+
+    open::that(target.as_os_str()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn extract_app_icon(path: String) -> Result<String, String> {
+    let target = std::path::PathBuf::from(&path);
+
+    if !target.exists() {
+        return Err("file not found".to_string());
+    }
+
+    let escaped_path = path.replace('\'', "''");
+    let script = format!(
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; \
+         $p='{escaped_path}'; \
+         try {{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($p).TargetPath }} catch {{ $t=$null }}; \
+         if ($t -and (Test-Path $t) -and [System.IO.Path]::GetExtension($t) -ieq '.exe') {{ $p=$t }}; \
+         $i=[System.Drawing.Icon]::ExtractAssociatedIcon($p); \
+         $b=$i.ToBitmap(); \
+         $m=New-Object System.IO.MemoryStream; \
+         $b.Save($m,[System.Drawing.Imaging.ImageFormat]::Png); \
+         [Convert]::ToBase64String($m.ToArray())",
+    );
+
+    let encoded_script: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(encoded_script);
+
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .last()
+            .unwrap_or("icon extraction failed")
+            .to_string());
+    }
+
+    let png_base64 = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+    if png_base64.is_empty() {
+        return Err("icon extraction returned nothing".to_string());
+    }
+
+    Ok(format!("data:image/png;base64,{png_base64}"))
+}
 
 fn focus_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -21,6 +166,16 @@ fn focus_main_window(app: &tauri::AppHandle) {
 fn emit_to_main(app: &tauri::AppHandle, event: &str) {
     focus_main_window(app);
     let _ = app.emit_to("main", event, ());
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(&url).map_err(|error| error.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("only http and https URLs can be opened".to_string());
+    }
+
+    open::that(parsed.as_str()).map_err(|error| error.to_string())
 }
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -84,8 +239,7 @@ fn setup_global_shortcuts(app: &tauri::App) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
+pub fn run() {    tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(true);
@@ -100,6 +254,10 @@ pub fn run() {
             gmail::gmail_disconnect,
             gmail::gmail_fetch_unread,
             gmail::gmail_status,
+            open_external,
+            list_start_menu_apps,
+            open_app_path,
+            extract_app_icon,
         ])
         .setup(|app| {
             setup_tray(app)?;
@@ -152,4 +310,29 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_menu_scan_finds_shortcuts() {
+        let apps = tauri::async_runtime::block_on(list_start_menu_apps());
+
+        println!("scanned {} start menu apps", apps.len());
+
+        for app in apps.iter().take(5) {
+            println!("  sample: {} -> {}", app.name, app.path);
+        }
+
+        assert!(
+            !apps.is_empty(),
+            "expected at least one Start Menu shortcut on this machine"
+        );
+        assert!(
+            apps.iter().all(|app| app.path.to_lowercase().ends_with(".lnk")),
+            "every scanned entry must be a .lnk path"
+        );
+    }
 }

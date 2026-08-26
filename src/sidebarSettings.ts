@@ -17,11 +17,20 @@ export type ThemePreset =
   | 'midnight'
   | 'clay'
   | 'blueprint'
-export type SectionId = 'today' | 'calendar' | 'lists'
+  | 'acrylic'
+export type SectionId =
+  | 'today'
+  | 'calendar'
+  | 'lists'
+  | 'links'
+  | 'notes'
+  | 'shots'
+  | 'toolkit'
+  | 'apps'
 
 export const themePresetsByMode: Record<ThemeMode, ThemePreset[]> = {
-  dark: ['codex', 'carbon', 'graphite', 'midnight', 'clay', 'blueprint'],
-  light: ['codex', 'porcelain', 'frost', 'paper', 'clay', 'blueprint'],
+  dark: ['codex', 'acrylic', 'carbon', 'graphite', 'midnight', 'clay', 'blueprint'],
+  light: ['codex', 'acrylic', 'porcelain', 'frost', 'paper', 'clay', 'blueprint'],
 }
 
 export type SidebarSettings = {
@@ -49,6 +58,8 @@ export type SidebarSettings = {
   backdropOpacity: number
   backdropBlur: number
   backdropDim: number
+  autoCaptureShots: boolean
+  autoDetectLinks: boolean
 }
 
 export const defaultSidebarSettings: SidebarSettings = {
@@ -76,12 +87,23 @@ export const defaultSidebarSettings: SidebarSettings = {
   backdropOpacity: 76,
   backdropBlur: 0,
   backdropDim: 18,
+  autoCaptureShots: true,
+  autoDetectLinks: true,
 }
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max)
 
-const validSectionIds: SectionId[] = ['today', 'calendar', 'lists']
+const validSectionIds: SectionId[] = [
+  'today',
+  'calendar',
+  'lists',
+  'links',
+  'notes',
+  'shots',
+  'toolkit',
+  'apps',
+]
 const legacySectionIds: Record<string, SectionId> = {
   month: 'calendar',
 }
@@ -129,6 +151,14 @@ function sanitizeSettings(value: Partial<SidebarSettings>): SidebarSettings {
     backdropImage && typeof value.backdropImageName === 'string'
       ? value.backdropImageName.slice(0, 80)
       : ''
+  const autoCaptureShots =
+    typeof value.autoCaptureShots === 'boolean'
+      ? value.autoCaptureShots
+      : defaultSidebarSettings.autoCaptureShots
+  const autoDetectLinks =
+    typeof value.autoDetectLinks === 'boolean'
+      ? value.autoDetectLinks
+      : defaultSidebarSettings.autoDetectLinks
 
   return {
     dockEdge,
@@ -194,6 +224,8 @@ function sanitizeSettings(value: Partial<SidebarSettings>): SidebarSettings {
       0,
       70,
     ),
+    autoCaptureShots,
+    autoDetectLinks,
   }
 }
 

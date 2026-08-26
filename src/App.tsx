@@ -4,6 +4,8 @@ import {
   Bell,
   BellRing,
   CalendarDays,
+  Camera,
+  CaseSensitive,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,23 +14,33 @@ import {
   Clock3,
   ExternalLink,
   GripVertical,
+  Hammer,
   ImagePlus,
   Inbox,
+  LayoutGrid,
+  Link2,
   ListTodo,
   Mail,
   Moon,
   Minus,
   Palette,
+  Pause,
   Pencil,
   Pin,
+  Pipette,
+  Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   Search,
   Settings,
+  Sparkles,
+  Star,
+  StickyNote,
   Sun,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react'
@@ -43,6 +55,13 @@ import type {
   ReactNode,
 } from 'react'
 import './App.css'
+import {
+  hexToHslString,
+  hexToRgbString,
+  loadRecentColors,
+  saveRecentColor,
+  textOn,
+} from './colorUtils'
 import { useGmailConnector } from './gmail'
 import type { GmailConnectorController, GmailThreadSuggestion } from './gmail'
 import { themePresetsByMode, useSidebarSettings } from './sidebarSettings'
@@ -68,21 +87,31 @@ const TASK_STORAGE_KEYS = {
   month: 'todobar.month.v1',
 } as const
 const CUSTOM_LISTS_STORAGE_KEY = 'todobar.custom-lists.v1'
+const LINKS_STORAGE_KEY = 'todobar.links.v1'
+const NOTES_STORAGE_KEY = 'todobar.notes.v1'
+const SHOTS_STORAGE_KEY = 'todobar.shots.v1'
+const APPS_STORAGE_KEY = 'todobar.apps.v1'
 const NOTIFIED_REMINDERS_STORAGE_KEY = 'todobar.notified-reminders.v1'
 const SETTINGS_GROUPS_STORAGE_KEY = 'todobar.settings.groups.v1'
 const GMAIL_CONNECTOR_VISIBLE = false
 const TOP_DOCK_MIN_PANEL_WIDTH = 720
 const TOP_DOCK_MAX_PANEL_WIDTH = 1120
 const TOP_DOCK_WIDTH_MULTIPLIER = 2
+const FOCUS_SEGMENTS = 12
 const PRIORITY_ORDER: Record<Task['priority'], number> = {
   focus: 0,
   normal: 1,
   later: 2,
 }
 const SECTION_LABELS: Record<SectionId, string> = {
+  apps: 'Apps',
   calendar: 'Calendar',
+  links: 'Links',
   lists: 'Lists',
+  notes: 'Notes',
+  shots: 'Shots',
   today: 'Today',
+  toolkit: 'Toolkit',
 }
 const THEME_PRESETS = [
   {
@@ -96,6 +125,12 @@ const THEME_PRESETS = [
     label: 'Porcelain',
     mode: 'light',
     note: 'Soft white',
+  },
+  {
+    id: 'acrylic',
+    label: 'Acrylic',
+    mode: 'light',
+    note: 'Frosted glass',
   },
   {
     id: 'frost',
@@ -132,6 +167,12 @@ const THEME_PRESETS = [
     label: 'Carbon',
     mode: 'dark',
     note: 'Soft black',
+  },
+  {
+    id: 'acrylic',
+    label: 'Acrylic',
+    mode: 'dark',
+    note: 'Frosted glass',
   },
   {
     id: 'graphite',
@@ -186,6 +227,33 @@ type CustomTaskList = {
   tasks: Task[]
   collapsed?: boolean
   showOnToday?: boolean
+}
+type SavedLink = {
+  id: string
+  title: string
+  url: string
+}
+type QuickNote = {
+  id: string
+  text: string
+  pinned: boolean
+  createdAt: number
+}
+type ShotItem = {
+  id: string
+  label: string
+  dataUrl: string
+  createdAt: number
+}
+type PinnedApp = {
+  id: string
+  name: string
+  path: string
+  iconDataUrl?: string
+}
+type StartMenuApp = {
+  name: string
+  path: string
 }
 type CalendarTaskRef = {
   listId?: string
@@ -618,6 +686,219 @@ function loadCustomLists() {
   }
 }
 
+function loadSavedLinks(): SavedLink[] {
+  try {
+    const stored = window.localStorage.getItem(LINKS_STORAGE_KEY)
+    const parsed = JSON.parse(stored ?? '[]') as SavedLink[]
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    return parsed
+      .filter((link) => link && typeof link.url === 'string')
+      .map((link) => ({
+        id: typeof link.id === 'string' ? link.id : `${Date.now()}`,
+        title:
+          typeof link.title === 'string' && link.title.trim()
+            ? link.title
+            : link.url,
+        url: link.url,
+      }))
+  } catch {
+    return []
+  }
+}
+
+function loadQuickNotes(): QuickNote[] {
+  try {
+    const stored = window.localStorage.getItem(NOTES_STORAGE_KEY)
+    const parsed = JSON.parse(stored ?? '[]') as QuickNote[]
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    return parsed
+      .filter((note) => note && typeof note.text === 'string')
+      .map((note) => ({
+        id: typeof note.id === 'string' ? note.id : `${Date.now()}`,
+        text: note.text,
+        pinned: Boolean(note.pinned),
+        createdAt:
+          typeof note.createdAt === 'number' ? note.createdAt : Date.now(),
+      }))
+  } catch {
+    return []
+  }
+}
+
+function loadShotItems(): ShotItem[] {
+  try {
+    const stored = window.localStorage.getItem(SHOTS_STORAGE_KEY)
+    const parsed = JSON.parse(stored ?? '[]') as ShotItem[]
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    return parsed.filter(
+      (shot) =>
+        shot &&
+        typeof shot.dataUrl === 'string' &&
+        shot.dataUrl.startsWith('data:image/'),
+    )
+  } catch {
+    return []
+  }
+}
+
+function loadPinnedApps(): PinnedApp[] {
+  try {
+    const stored = window.localStorage.getItem(APPS_STORAGE_KEY)
+    const parsed = JSON.parse(stored ?? '[]') as PinnedApp[]
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    return parsed
+      .filter((app) => app && typeof app.path === 'string')
+      .map((app) => ({
+        id: typeof app.id === 'string' ? app.id : `${Date.now()}`,
+        name: typeof app.name === 'string' && app.name ? app.name : 'App',
+        path: app.path,
+        iconDataUrl:
+          typeof app.iconDataUrl === 'string' &&
+          app.iconDataUrl.startsWith('data:image/')
+            ? app.iconDataUrl
+            : undefined,
+      }))
+  } catch {
+    return []
+  }
+}
+
+function normalizeLinkUrl(value: string): string | null {
+  const trimmed = value.trim()
+
+  if (!trimmed) {
+    return null
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+
+  try {
+    const parsed = new URL(withProtocol)
+
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.toString()
+      : null
+  } catch {
+    return null
+  }
+}
+
+function hostLabelOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function formatRelativeTime(timestamp: number): string {
+  const seconds = Math.floor((Date.now() - timestamp) / 1000)
+
+  if (seconds < 60) {
+    return 'just now'
+  }
+
+  const minutes = Math.floor(seconds / 60)
+
+  if (minutes < 60) {
+    return `${minutes}m ago`
+  }
+
+  const hours = Math.floor(minutes / 60)
+
+  if (hours < 24) {
+    return `${hours}h ago`
+  }
+
+  const days = Math.floor(hours / 24)
+
+  return `${days}d ago`
+}
+
+function faviconUrl(hostname: string): string {
+  return `https://www.google.com/s2/favicons?domain=${hostname}&sz=32`
+}
+
+function getDayGreeting(now = new Date(), openCount = 0): string {
+  const hour = now.getHours()
+  const part =
+    hour < 5
+      ? 'Night owl'
+      : hour < 12
+        ? 'Morning'
+        : hour < 17
+          ? 'Afternoon'
+          : hour < 21
+            ? 'Evening'
+            : 'Night'
+
+  if (openCount === 0) {
+    return `${part} — all clear. Enjoy the calm.`
+  }
+
+  if (openCount === 1) {
+    return `${part} — one thing to focus on.`
+  }
+
+  if (openCount <= 3) {
+    return `${part} — focus on the big ${openCount}.`
+  }
+
+  return `${part} — ${openCount} open tasks to work through.`
+}
+
+function isTaskOverdue(task: Task): boolean {
+  if (task.done || !task.reminderAt) {
+    return false
+  }
+
+  const dueTime = new Date(task.reminderAt).getTime()
+
+  return Number.isFinite(dueTime) && dueTime < Date.now()
+}
+
+async function compressImageForStorage(dataUrl: string): Promise<string> {
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image()
+
+    element.onload = () => resolve(element)
+    element.onerror = () => reject(new Error('image decode failed'))
+    element.src = dataUrl
+  })
+
+  const maxEdge = 1280
+  const scale = Math.min(1, maxEdge / Math.max(image.width, image.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.width * scale))
+  canvas.height = Math.max(1, Math.round(image.height * scale))
+
+  const context = canvas.getContext('2d')
+
+  if (!context) {
+    throw new Error('canvas unavailable')
+  }
+
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+
+  return canvas.toDataURL('image/jpeg', 0.82)
+}
+
 function animateNativePosition<Position>(
   windowHandle: NativeWindowHandle<Position>,
   createPosition: (x: number, y: number) => Position,
@@ -694,6 +975,14 @@ function App() {
     TASK_STORAGE_KEYS.month,
   )
   const [customLists, setCustomLists] = useState<CustomTaskList[]>(loadCustomLists)
+  const [savedLinks, setSavedLinks] = useState<SavedLink[]>(loadSavedLinks)
+  const [quickNotes, setQuickNotes] = useState<QuickNote[]>(loadQuickNotes)
+  const [shotItems, setShotItems] = useState<ShotItem[]>(loadShotItems)
+  const [pinnedApps, setPinnedApps] = useState<PinnedApp[]>(loadPinnedApps)
+  const [isAppsSheetOpen, setIsAppsSheetOpen] = useState(false)
+  const [focusTimerState, setFocusTimerState] = useState<FocusTimerState | null>(
+    null,
+  )
   const [drafts, setDrafts] = useState<TaskDrafts>({ today: '', month: '' })
   const [reminderDrafts, setReminderDrafts] = useState<ReminderDrafts>({
     today: '',
@@ -752,6 +1041,31 @@ function App() {
   )
   const progressPercent =
     todayTasks.length === 0 ? 0 : Math.round((completed / todayTasks.length) * 100)
+  const focusSegmentsFilled = useMemo(
+    () =>
+      todayTasks.length === 0
+        ? 0
+        : Math.round((completed / todayTasks.length) * FOCUS_SEGMENTS),
+    [completed, todayTasks.length],
+  )
+  const todayLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat(undefined, {
+        day: 'numeric',
+        month: 'short',
+        weekday: 'long',
+      }).format(new Date()),
+    [],
+  )
+  const openTaskCount = useMemo(
+    () => todayTasks.filter((task) => !task.done).length,
+    [todayTasks],
+  )
+  const dayGreeting = useMemo(
+    () => getDayGreeting(new Date(), openTaskCount),
+    // Recompute greeting when task count changes; time-of-day updates on each mount.
+    [openTaskCount],
+  )
   const sortedTodayTasks = useMemo(
     () => sortTasks(todayTasks, settings.taskSortMode),
     [settings.taskSortMode, todayTasks],
@@ -796,6 +1110,10 @@ function App() {
       ),
     ],
     [customLists, monthTasks, todayTasks],
+  )
+  const overdueCount = useMemo(
+    () => reminderTasks.filter(({ task }) => isTaskOverdue(task)).length,
+    [reminderTasks],
   )
   const pinnedTodayLists = useMemo(
     () => customLists.filter((list) => list.showOnToday),
@@ -1143,6 +1461,34 @@ function App() {
       JSON.stringify(customLists),
     )
   }, [customLists])
+
+  useEffect(() => {
+    return scheduleLocalStorageWrite(
+      LINKS_STORAGE_KEY,
+      JSON.stringify(savedLinks),
+    )
+  }, [savedLinks])
+
+  useEffect(() => {
+    return scheduleLocalStorageWrite(
+      NOTES_STORAGE_KEY,
+      JSON.stringify(quickNotes),
+    )
+  }, [quickNotes])
+
+  useEffect(() => {
+    return scheduleLocalStorageWrite(
+      SHOTS_STORAGE_KEY,
+      JSON.stringify(shotItems),
+    )
+  }, [shotItems])
+
+  useEffect(() => {
+    return scheduleLocalStorageWrite(
+      APPS_STORAGE_KEY,
+      JSON.stringify(pinnedApps),
+    )
+  }, [pinnedApps])
 
   useEffect(() => {
     if (!settings.notificationsEnabled) {
@@ -2000,6 +2346,190 @@ function App() {
     setSelectedCalendarKey(formatDateKey(today))
   }
 
+  const addSavedLink = (title: string, url: string) => {
+    const normalized = normalizeLinkUrl(url)
+
+    if (!normalized) {
+      return
+    }
+
+    setSavedLinks((current) => [
+      {
+        id: `${Date.now()}`,
+        title: title.trim() || hostLabelOf(normalized),
+        url: normalized,
+      },
+      ...current.filter((link) => link.url !== normalized),
+    ])
+  }
+
+  const deleteSavedLink = (id: string) => {
+    setSavedLinks((current) => current.filter((link) => link.id !== id))
+  }
+
+  const openSavedLink = async (url: string) => {
+    if (isNative) {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core')
+        await invoke('open_external', { url })
+        return
+      } catch {
+        // Fall back to the browser path below when native open fails.
+      }
+    }
+
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  const addQuickNote = (text: string) => {
+    const trimmed = text.trim()
+
+    if (!trimmed) {
+      return
+    }
+
+    setQuickNotes((current) => [
+      { id: `${Date.now()}`, text: trimmed, pinned: false, createdAt: Date.now() },
+      ...current,
+    ])
+  }
+
+  const updateQuickNote = (id: string, text: string) => {
+    setQuickNotes((current) =>
+      current.map((note) =>
+        note.id === id ? { ...note, text: text.trim() || note.text } : note,
+      ),
+    )
+  }
+
+  const toggleNotePin = (id: string) => {
+    setQuickNotes((current) =>
+      current.map((note) =>
+        note.id === id ? { ...note, pinned: !note.pinned } : note,
+      ),
+    )
+  }
+
+  const deleteQuickNote = (id: string) => {
+    setQuickNotes((current) => current.filter((note) => note.id !== id))
+  }
+
+  const addShotFromDataUrl = useCallback(async (dataUrl: string) => {
+    try {
+      const compressed = await compressImageForStorage(dataUrl)
+      const shot: ShotItem = {
+        id: `${Date.now()}`,
+        label: new Date().toLocaleString(),
+        dataUrl: compressed,
+        createdAt: Date.now(),
+      }
+
+      setShotItems((current) => [shot, ...current].slice(0, 24))
+
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+
+  const deleteShot = (id: string) => {
+    setShotItems((current) => current.filter((shot) => shot.id !== id))
+  }
+
+  const pinStartMenuApp = (app: { name: string; path: string }) => {
+    setPinnedApps((current) => {
+      if (current.some((pinned) => pinned.path === app.path)) {
+        return current
+      }
+
+      return [
+        { id: `${Date.now()}`, name: app.name, path: app.path },
+        ...current,
+      ]
+    })
+  }
+
+  const unpinApp = (id: string) => {
+    setPinnedApps((current) => current.filter((app) => app.id !== id))
+  }
+
+  const reorderPinnedApps = (fromIndex: number, toIndex: number) => {
+    setPinnedApps((current) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= current.length ||
+        toIndex >= current.length
+      ) {
+        return current
+      }
+
+      const next = [...current]
+      const [moved] = next.splice(fromIndex, 1)
+      next.splice(toIndex, 0, moved)
+
+      return next
+    })
+  }
+
+  const setAppIconDataUrl = (id: string, dataUrl: string) => {
+    setPinnedApps((current) =>
+      current.map((app) =>
+        app.id === id ? { ...app, iconDataUrl: dataUrl } : app,
+      ),
+    )
+  }
+
+  const launchApp = async (path: string) => {
+    if (!isNative) {
+      return
+    }
+
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('open_app_path', { path })
+    } catch (error) {
+      console.error('Failed to launch app', error)
+    }
+  }
+
+  useEffect(() => {
+    if (!settings.autoCaptureShots) {
+      return
+    }
+
+    const onPaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items
+
+      if (!items) {
+        return
+      }
+
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+
+          if (file) {
+            const reader = new FileReader()
+
+            reader.onload = () => {
+              void addShotFromDataUrl(String(reader.result))
+            }
+
+            reader.readAsDataURL(file)
+
+            return
+          }
+        }
+      }
+    }
+
+    window.addEventListener('paste', onPaste)
+
+    return () => window.removeEventListener('paste', onPaste)
+  }, [settings.autoCaptureShots, addShotFromDataUrl])
+
   const focusSection = (section: SectionId) => {
     activateRailSection(section)
     setIsSettingsOpen(false)
@@ -2282,12 +2812,22 @@ function App() {
         </svg>
       ) : null}
 
-      <span className="edge-hover-zone" aria-hidden="true" />
+      {settings.tabVisibility === 'hover' ? (
+        <span className="edge-hover-zone" aria-hidden="true" />
+      ) : null}
 
       <button
         className={`edge-handle ${isOpen ? 'is-open' : ''}`}
         type="button"
-        aria-label={isOpen ? 'Close Todobar' : 'Open Todobar'}
+        aria-label={
+          focusTimerState?.isRunning
+            ? `${isOpen ? 'Close Todobar' : 'Open Todobar'} · ${Math.floor(
+                focusTimerState.remaining / 60,
+              )}:${String(focusTimerState.remaining % 60).padStart(2, '0')} left`
+            : isOpen
+              ? 'Close Todobar'
+              : 'Open Todobar'
+        }
         aria-expanded={isOpen}
         onPointerDown={onHandlePointerDown}
         onPointerMove={onHandlePointerMove}
@@ -2299,6 +2839,14 @@ function App() {
           <PanelRightOpen className="handle-icon-open" size={15} />
           <PanelRightClose className="handle-icon-close" size={15} />
         </span>
+        {focusTimerState && focusTimerState.isRunning ? (
+          <span className="handle-timer-light is-running" aria-hidden="true" />
+        ) : focusTimerState &&
+          !focusTimerState.isRunning &&
+          focusTimerState.remaining > 0 &&
+          focusTimerState.remaining < focusTimerState.total ? (
+          <span className="handle-timer-light is-paused" aria-hidden="true" />
+        ) : null}
         {reminderToasts.length > 0 ? (
           <span className="handle-badge" aria-label={`${reminderToasts.length} reminders`}>
             {Math.min(reminderToasts.length, 9)}
@@ -2339,15 +2887,26 @@ function App() {
                 </span>
                 <div>
                   <strong>Todobar</strong>
+                  <span className="app-date">{todayLabel}</span>
                 </div>
               </div>
             </header>
 
             <section
               className="focus-strip"
-              aria-label={`Today progress ${progressPercent}%`}
+              role="progressbar"
+              aria-label="Today progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPercent}
             >
-              <span style={{ width: `${progressPercent}%` }} />
+              {Array.from({ length: FOCUS_SEGMENTS }, (_, index) => (
+                <span
+                  key={index}
+                  className={index < focusSegmentsFilled ? 'is-filled' : ''}
+                  style={{ '--seg-index': index } as CSSProperties}
+                />
+              ))}
             </section>
 
             <div
@@ -2367,10 +2926,14 @@ function App() {
                       <span id="today-heading">
                         <Clock3 size={15} />
                         Today
-                        <em>
-                          {completed} done · {todayTasks.length} total
+                        <em
+                          className="section-count"
+                          title={`${completed} done · ${todayTasks.length} total`}
+                        >
+                          {completed}/{todayTasks.length}
                         </em>
                       </span>
+                      <p>{dayGreeting}</p>
                     </div>
                     <button
                       type="button"
@@ -2433,8 +2996,11 @@ function App() {
                           ))
                         ) : (
                           <div className="empty-task-list">
-                            <Check size={14} />
+                            <span className="empty-state-icon">
+                              <Check size={14} />
+                            </span>
                             <span>No open tasks here.</span>
+                            <em>Add a task above to start your day.</em>
                           </div>
                         )}
                       </div>
@@ -2519,7 +3085,9 @@ function App() {
                       <span id="calendar-heading">
                         <CalendarDays size={15} />
                         Calendar
-                        <em>{formatCalendarMonth(calendarCursor)}</em>
+                        <em className="section-count">
+                          {formatCalendarMonth(calendarCursor)}
+                        </em>
                       </span>
                     </div>
                     <div className="calendar-toolbar" aria-label="Calendar month">
@@ -2749,7 +3317,7 @@ function App() {
                       <span id="lists-heading">
                         <ListTodo size={15} />
                         Lists
-                        <em>{customLists.length} custom</em>
+                        <em className="section-count">{customLists.length}</em>
                       </span>
                     </div>
                   </div>
@@ -2935,17 +3503,141 @@ function App() {
                             </div>
                           </div>
                         </section>
-                      )
-                    })}
-                  </div>
-                </section>
-              ) : null}
+                       )
+                     })}
+                   </div>
+                 </section>
+               ) : null}
+
+               {activeRailSection === 'links' ? (
+                 <section
+                   className="panel-section"
+                   aria-labelledby="links-heading"
+                   id="links-section"
+                 >
+                   <div className="section-heading">
+                     <div>
+                       <span id="links-heading">
+                         <Link2 size={15} />
+                         Links
+                         <em className="section-count">{savedLinks.length}</em>
+                       </span>
+                     </div>
+                   </div>
+                   <LinksPanel
+                     autoDetect={settings.autoDetectLinks}
+                     links={savedLinks}
+                     onAdd={addSavedLink}
+                     onOpen={openSavedLink}
+                     onDelete={deleteSavedLink}
+                   />
+                 </section>
+               ) : null}
+
+               {activeRailSection === 'notes' ? (
+                 <section
+                   className="panel-section"
+                   aria-labelledby="notes-heading"
+                   id="notes-section"
+                 >
+                   <div className="section-heading">
+                     <div>
+                       <span id="notes-heading">
+                         <StickyNote size={15} />
+                         Notes
+                         <em className="section-count">{quickNotes.length}</em>
+                       </span>
+                     </div>
+                   </div>
+                   <NotesPanel
+                     notes={quickNotes}
+                     onAdd={addQuickNote}
+                     onUpdate={updateQuickNote}
+                     onTogglePin={toggleNotePin}
+                     onDelete={deleteQuickNote}
+                   />
+                 </section>
+               ) : null}
+
+               {activeRailSection === 'shots' ? (
+                 <section
+                   className="panel-section"
+                   aria-labelledby="shots-heading"
+                   id="shots-section"
+                 >
+                   <div className="section-heading">
+                     <div>
+                       <span id="shots-heading">
+                         <Camera size={15} />
+                         Shots
+                         <em className="section-count">{shotItems.length}</em>
+                       </span>
+                     </div>
+                   </div>
+                   <ShotsPanel autoCapture={settings.autoCaptureShots} shots={shotItems} onAdd={addShotFromDataUrl} onDelete={deleteShot} />
+                 </section>
+               ) : null}
+
+                {activeRailSection === 'toolkit' ? (
+                  <section
+                    className="panel-section"
+                    aria-labelledby="toolkit-heading"
+                    id="toolkit-section"
+                  >
+                    <div className="section-heading">
+                      <div>
+                        <span id="toolkit-heading">
+                          <Hammer size={15} />
+                          Toolkit
+                        </span>
+                      </div>
+                    </div>
+                    <ToolkitPanel onTimerStateChange={setFocusTimerState} />
+                  </section>
+                ) : null}
+
+                {activeRailSection === 'apps' ? (
+                  <section
+                    className="panel-section"
+                    aria-labelledby="apps-heading"
+                    id="apps-section"
+                  >
+                    <div className="section-heading">
+                      <div>
+                        <span id="apps-heading">
+                          <LayoutGrid size={15} />
+                          Apps
+                          <em>{pinnedApps.length} pinned</em>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Add apps"
+                        onClick={() => setIsAppsSheetOpen(true)}
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                    <AppsPanel
+                      apps={pinnedApps}
+                      isNative={isNative}
+                      sheetOpen={isAppsSheetOpen}
+                      onSheetClose={() => setIsAppsSheetOpen(false)}
+                      onPin={pinStartMenuApp}
+                      onUnpin={unpinApp}
+                      onReorder={reorderPinnedApps}
+                      onLaunch={launchApp}
+                      onIconReady={setAppIconDataUrl}
+                    />
+                  </section>
+                ) : null}
+              </div>
             </div>
-          </div>
-        )}
+          )}
         <SidebarRail
           activeSection={activeRailSection}
           isSettingsOpen={isSettingsOpen}
+          overdueCount={overdueCount}
           sectionOrder={settings.sectionOrder}
           onFocusSection={focusSection}
           onOpenSettings={openSettings}
@@ -3013,47 +3705,94 @@ function ReminderToastStack({
 function SidebarRail({
   activeSection,
   isSettingsOpen,
+  overdueCount = 0,
   sectionOrder,
   onFocusSection,
   onOpenSettings,
 }: {
   activeSection: SectionId
   isSettingsOpen: boolean
+  overdueCount?: number
   sectionOrder: SectionId[]
   onFocusSection: (section: SectionId) => void
   onOpenSettings: () => void
 }) {
+  const isSectionActive = (section: SectionId) =>
+    activeSection === section && !isSettingsOpen
+
   return (
     <nav className="sidebar-rail" aria-label="Todobar navigation">
       <div className="rail-stack">
-        {sectionOrder.map((section) => (
-          <button
-            type="button"
-            key={section}
-            className={activeSection === section && !isSettingsOpen ? 'is-active' : ''}
-            aria-label={`Jump to ${SECTION_LABELS[section]}`}
-            aria-current={activeSection === section && !isSettingsOpen ? 'true' : undefined}
-            title={SECTION_LABELS[section]}
-            onClick={() => onFocusSection(section)}
-          >
-            {section === 'today' ? <Clock3 size={16} /> : null}
-            {section === 'calendar' ? <CalendarDays size={16} /> : null}
-            {section === 'lists' ? <ListTodo size={16} /> : null}
-            <span>{SECTION_LABELS[section].split(' ')[0]}</span>
-          </button>
-        ))}
+        {sectionOrder.map((section) => {
+          const active = isSectionActive(section)
+          const label = SECTION_LABELS[section]
+          const todayWithOverdue = section === 'today' && overdueCount > 0
+
+          return (
+            <button
+              type="button"
+              key={section}
+              className={active ? 'is-active' : ''}
+              aria-label={
+                todayWithOverdue
+                  ? `${label} · ${overdueCount} overdue`
+                  : `Jump to ${label}`
+              }
+              aria-current={active ? 'true' : undefined}
+              data-tip={label}
+              onClick={() => onFocusSection(section)}
+            >
+              <span className="rail-icon">
+                {section === 'today' ? (
+                  <Clock3 size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'apps' ? (
+                  <LayoutGrid size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'calendar' ? (
+                  <CalendarDays size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'lists' ? (
+                  <ListTodo size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'links' ? (
+                  <Link2 size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'notes' ? (
+                  <StickyNote size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'shots' ? (
+                  <Camera size={17} strokeWidth={1.6} />
+                ) : null}
+                {section === 'toolkit' ? (
+                  <Hammer size={17} strokeWidth={1.6} />
+                ) : null}
+              </span>
+              {todayWithOverdue ? (
+                <span
+                  className="rail-dot"
+                  aria-hidden="true"
+                  title={`${overdueCount} overdue reminders`}
+                />
+              ) : null}
+            </button>
+          )
+        })}
       </div>
-      <button
-        type="button"
-        className={isSettingsOpen ? 'is-active' : ''}
-        aria-label="Sidebar settings"
-        aria-pressed={isSettingsOpen}
-        title="Settings"
-        onClick={onOpenSettings}
-      >
-        <Settings size={16} />
-        <span>Setup</span>
-      </button>
+      <div className="rail-footer">
+        <button
+          type="button"
+          className={isSettingsOpen ? 'is-active' : ''}
+          aria-label="Sidebar settings"
+          aria-pressed={isSettingsOpen}
+          data-tip="Settings"
+          onClick={onOpenSettings}
+        >
+          <span className="rail-icon">
+            <Settings size={17} strokeWidth={1.6} />
+          </span>
+        </button>
+      </div>
     </nav>
   )
 }
@@ -3455,6 +4194,16 @@ function SidebarSettingsPanel({
           label="Notifications"
           checked={settings.notificationsEnabled}
           onChange={(notificationsEnabled) => onChange({ notificationsEnabled })}
+        />
+        <ToggleSetting
+          label="Auto-capture screenshots"
+          checked={settings.autoCaptureShots}
+          onChange={(autoCaptureShots) => onChange({ autoCaptureShots })}
+        />
+        <ToggleSetting
+          label="Detect copied links"
+          checked={settings.autoDetectLinks}
+          onChange={(autoDetectLinks) => onChange({ autoDetectLinks })}
         />
       </SettingsGroup>
 
@@ -4181,9 +4930,14 @@ function SectionOrderSetting({
   const [pointerDraggingSection, setPointerDraggingSection] =
     useState<SectionId | null>(null)
   const labels: Record<SectionId, string> = {
+    apps: 'Apps',
     calendar: 'Calendar',
+    links: 'Links',
     lists: 'Lists',
+    notes: 'Notes',
+    shots: 'Shots',
     today: 'Today',
+    toolkit: 'Toolkit',
   }
   const onDragOverRow = (
     event: DragEvent<HTMLDivElement>,
@@ -4428,7 +5182,9 @@ const TaskRow = memo(function TaskRow({
     <article
       className={`task-row priority-${task.priority} ${
         task.done ? 'is-complete' : ''
-      } ${togglePulse ? `is-pulse-${togglePulse}` : ''}`}
+      } ${isTaskOverdue(task) ? 'is-overdue' : ''} ${
+        togglePulse ? `is-pulse-${togglePulse}` : ''
+      }`}
       style={{ '--row-delay': `${Math.min(index, 8) * 18}ms` } as CSSProperties}
     >
       <button
@@ -4572,6 +5328,1480 @@ function areTaskRowsEqual(
   },
 ) {
   return previous.task === next.task && previous.index === next.index
+}
+
+function LinksPanel({
+  autoDetect,
+  links,
+  onAdd,
+  onOpen,
+  onDelete,
+}: {
+  autoDetect: boolean
+  links: SavedLink[]
+  onAdd: (title: string, url: string) => void
+  onOpen: (url: string) => void
+  onDelete: (id: string) => void
+}) {
+  const [titleDraft, setTitleDraft] = useState('')
+  const [urlDraft, setUrlDraft] = useState('')
+  const [clipboardSuggestion, setClipboardSuggestion] = useState<string | null>(null)
+
+  const offerUrl = useCallback(
+    (raw: string) => {
+      const url = normalizeLinkUrl(raw)
+
+      if (url && links.every((link) => link.url !== url)) {
+        setClipboardSuggestion(url)
+      } else {
+        setClipboardSuggestion(null)
+      }
+    },
+    [links],
+  )
+
+  useEffect(() => {
+    if (!autoDetect) {
+      return
+    }
+
+    const onPaste = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData('text/plain')
+
+      if (text) {
+        offerUrl(text.trim())
+      }
+    }
+
+    const readClipboard = async () => {
+      try {
+        const text = await navigator.clipboard.readText()
+
+        if (text) {
+          offerUrl(text.trim())
+        }
+      } catch {
+        // Clipboard API unavailable — paste events still cover the hot path.
+      }
+    }
+
+    readClipboard()
+
+    window.addEventListener('paste', onPaste)
+    const onFocus = () => readClipboard()
+
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      window.removeEventListener('paste', onPaste)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [autoDetect, offerUrl])
+
+  const quickAdd = (url: string) => {
+    onAdd('', url)
+    setClipboardSuggestion(null)
+  }
+  const submit = () => {
+    if (!urlDraft.trim()) {
+      return
+    }
+
+    onAdd(titleDraft, urlDraft)
+    setTitleDraft('')
+    setUrlDraft('')
+    setClipboardSuggestion(null)
+  }
+
+  return (
+    <div className="section-content">
+      <div className="section-content-inner links-panel">
+        {clipboardSuggestion ? (
+          <div className="links-clipboard-hint">
+            <span>{hostLabelOf(clipboardSuggestion)}</span>
+            <button type="button" onClick={() => quickAdd(clipboardSuggestion)}>
+              <Plus size={12} />
+              Quick save
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss clipboard suggestion"
+              onClick={() => setClipboardSuggestion(null)}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        ) : null}
+        <div className="links-add-row">
+          <input
+            aria-label="Link name"
+            placeholder="Name"
+            value={titleDraft}
+            onChange={(event) => setTitleDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                submit()
+              }
+            }}
+          />
+          <input
+            aria-label="Link URL"
+            className="links-url-input"
+            placeholder="example.com"
+            value={urlDraft}
+            onChange={(event) => setUrlDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                submit()
+              }
+            }}
+          />
+          <button type="button" aria-label="Save link" onClick={submit}>
+            <Plus size={13} />
+          </button>
+        </div>
+        {links.length > 0 ? (
+          <div className="links-list">
+            {links.map((link) => {
+              const host = hostLabelOf(link.url)
+
+              return (
+                <div className="link-item" key={link.id}>
+                  <span className="link-badge" aria-hidden="true">
+                    <img
+                      alt=""
+                      loading="lazy"
+                      src={faviconUrl(host)}
+                      onError={(event) => {
+                        (event.currentTarget as HTMLImageElement).style.display =
+                          'none'
+                      }}
+                    />
+                  </span>
+                  <button
+                    type="button"
+                    className="link-open"
+                    title={link.url}
+                    onClick={() => onOpen(link.url)}
+                  >
+                    <strong>{link.title}</strong>
+                    <em>{host}</em>
+                  </button>
+                  <button
+                    type="button"
+                    className="delete-button link-delete"
+                    aria-label={`Delete ${link.title}`}
+                    onClick={() => onDelete(link.id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="empty-task-list">
+            <span className="empty-state-icon">
+              <Link2 size={14} />
+            </span>
+            <span>No saved links yet.</span>
+            <em>Copy a URL and it will show up here.</em>
+          </div>
+        )}
+        <p className="panel-hint">Links open in your real browser. Copy a URL to quick-add.</p>
+      </div>
+    </div>
+  )
+}
+
+function NotesPanel({
+  notes,
+  onAdd,
+  onUpdate,
+  onTogglePin,
+  onDelete,
+}: {
+  notes: QuickNote[]
+  onAdd: (text: string) => void
+  onUpdate: (id: string, text: string) => void
+  onTogglePin: (id: string) => void
+  onDelete: (id: string) => void
+}) {
+  const [draft, setDraft] = useState('')
+  const addTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const sortedNotes = useMemo(
+    () =>
+      [...notes].sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt,
+      ),
+    [notes],
+  )
+
+  useEffect(() => {
+    const el = addTextareaRef.current
+
+    if (!el) {
+      return
+    }
+
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
+
+  return (
+    <div className="section-content">
+      <div className="section-content-inner notes-panel">
+        <textarea
+          ref={addTextareaRef}
+          aria-label="New note"
+          className="notes-add-input"
+          placeholder="Jot something down... Enter saves, Shift+Enter breaks line"
+          rows={1}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              onAdd(draft)
+              setDraft('')
+            }
+          }}
+        />
+        {sortedNotes.length > 0 ? (
+          <div className="notes-list">
+            {sortedNotes.map((note) => (
+              <div
+                className={`note-item ${note.pinned ? 'is-pinned' : ''}`}
+                key={note.id}
+              >
+                <textarea
+                  aria-label="Edit note"
+                  defaultValue={note.text}
+                  rows={Math.min(6, Math.max(2, Math.ceil(note.text.length / 32)))}
+                  onBlur={(event) => onUpdate(note.id, event.target.value)}
+                />
+                <div className="note-footer">
+                  <time dateTime={new Date(note.createdAt).toISOString()}>
+                    {formatRelativeTime(note.createdAt)}
+                  </time>
+                  <div className="note-actions">
+                    <button
+                      type="button"
+                      className={`custom-list-pin ${note.pinned ? 'is-pinned' : ''}`}
+                      aria-label={note.pinned ? 'Unpin note' : 'Pin note'}
+                      onClick={() => onTogglePin(note.id)}
+                    >
+                      <Pin size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="delete-button"
+                      aria-label="Delete note"
+                      onClick={() => onDelete(note.id)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-task-list">
+            <span className="empty-state-icon">
+              <StickyNote size={14} />
+            </span>
+            <span>No notes yet.</span>
+            <em>Jot a thought above — it stays on this device.</em>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ShotsPanel({
+  autoCapture,
+  shots,
+  onAdd,
+  onDelete,
+}: {
+  autoCapture: boolean
+  shots: ShotItem[]
+  onAdd: (dataUrl: string) => Promise<boolean>
+  onDelete: (id: string) => void
+}) {
+  const [statusMessage, setStatusMessage] = useState('')
+
+  useEffect(() => {
+    if (autoCapture) {
+      return
+    }
+
+    const onPaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items
+
+      if (!items) {
+        return
+      }
+
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+
+          if (file) {
+            const reader = new FileReader()
+
+            reader.onload = () => void onAdd(String(reader.result))
+            reader.readAsDataURL(file)
+            setStatusMessage('')
+
+            return
+          }
+        }
+      }
+    }
+
+    window.addEventListener('paste', onPaste)
+
+    return () => window.removeEventListener('paste', onPaste)
+  }, [autoCapture, onAdd])
+
+  const captureFromClipboard = async () => {
+    try {
+      if (!navigator.clipboard || !('read' in navigator.clipboard)) {
+        setStatusMessage('Press Ctrl+V here to save a screenshot.')
+        return
+      }
+
+      const clipboardItems = await navigator.clipboard.read()
+
+      for (const item of clipboardItems) {
+        const imageType = item.types.find((candidate) =>
+          candidate.startsWith('image/'),
+        )
+
+        if (imageType) {
+          const blob = await item.getType(imageType)
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+
+            reader.onload = () => resolve(String(reader.result))
+            reader.onerror = () => reject(new Error('clipboard read failed'))
+            reader.readAsDataURL(blob)
+          })
+
+          await onAdd(dataUrl)
+          setStatusMessage('')
+
+          return
+        }
+      }
+
+      setStatusMessage('No image found on the clipboard.')
+    } catch {
+      setStatusMessage('Press Ctrl+V here to save a screenshot.')
+    }
+  }
+
+  return (
+    <div className="section-content">
+      <div className="section-content-inner shots-panel">
+        <button
+          type="button"
+          className="shots-capture-button"
+          onClick={() => void captureFromClipboard()}
+        >
+          <ImagePlus size={14} />
+          Paste screenshot from clipboard
+        </button>
+        {statusMessage ? <p className="panel-hint">{statusMessage}</p> : null}
+        {shots.length > 0 ? (
+          <div className="shots-list">
+            {shots.map((shot) => (
+              <figure className="shot-item" key={shot.id}>
+                <img src={shot.dataUrl} alt={shot.label} loading="lazy" />
+                <figcaption>
+                  <span>{shot.label}</span>
+                  <button
+                    type="button"
+                    className="delete-button"
+                    aria-label={`Delete shot from ${shot.label}`}
+                    onClick={() => onDelete(shot.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-task-list">
+            <span className="empty-state-icon">
+              <Camera size={14} />
+            </span>
+            <span>Screenshots you copy land here.</span>
+            <em>Auto-capture adds them the moment you take them.</em>
+          </div>
+        )}
+        <p className="panel-hint">
+          {autoCapture
+            ? 'Auto-capture enabled. Every screenshot you copy lands here. Max 24.'
+            : 'Keeps the last 24 shots on this device.'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function ToolkitCard({
+  icon,
+  title,
+  children,
+}: {
+  icon: ReactNode
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <section className="toolkit-card" aria-label={title}>
+      <div className="toolkit-card-head">
+        {icon}
+        <strong>{title}</strong>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function playTimerChime() {
+  try {
+    const ctx = new AudioContext()
+    const t = ctx.currentTime
+
+    const playTone = (freq: number, start: number, duration: number, gain: number) => {
+      const osc = ctx.createOscillator()
+      const vol = ctx.createGain()
+
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, start)
+      vol.gain.setValueAtTime(gain, start)
+      vol.gain.exponentialRampToValueAtTime(0.001, start + duration)
+      osc.connect(vol)
+      vol.connect(ctx.destination)
+      osc.start(start)
+      osc.stop(start + duration)
+    }
+
+    playTone(880, t, 0.12, 0.18)
+    playTone(1100, t + 0.13, 0.15, 0.14)
+    playTone(1320, t + 0.28, 0.18, 0.10)
+
+    setTimeout(() => ctx.close(), 800)
+  } catch {
+    // AudioContext unavailable — timer still works silently.
+  }
+}
+
+export type FocusTimerState = {
+  remaining: number
+  total: number
+  isRunning: boolean
+}
+
+function ToolkitFocusTimer({
+  onStateChange,
+}: {
+  onStateChange?: (state: FocusTimerState) => void
+}) {
+  const STORED_PRESETS_KEY = 'todobar.timer-presets.v1'
+  const STORED_SUBTASKS_KEY = 'todobar.timer-subtasks.v1'
+
+  const [remaining, setRemaining] = useState(25 * 60)
+  const [totalSeconds, setTotalSeconds] = useState(25 * 60)
+  const [isRunning, setIsRunning] = useState(false)
+  const [pulse, setPulse] = useState(false)
+  const [cycleCount, setCycleCount] = useState(0)
+  const [maxCycles, setMaxCycles] = useState('')
+  const [hours, setHours] = useState('0')
+  const [minutes, setMinutes] = useState('25')
+  const [seconds, setSeconds] = useState('0')
+  const [label, setLabel] = useState('')
+  const [autoRepeat, setAutoRepeat] = useState(false)
+  const [zenMode, setZenMode] = useState(false)
+  const [subtasks, setSubtasks] = useState<Array<{ id: number; text: string; done: boolean }>>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORED_SUBTASKS_KEY)
+
+      return raw ? (JSON.parse(raw) as Array<{ id: number; text: string; done: boolean }>) : []
+    } catch {
+      return []
+    }
+  })
+  const [subtaskDraft, setSubtaskDraft] = useState('')
+  const [savedPresets, setSavedPresets] = useState<Array<{ label: string; seconds: number }>>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORED_PRESETS_KEY)
+      return raw ? (JSON.parse(raw) as Array<{ label: string; seconds: number }>) : []
+    } catch {
+      return []
+    }
+  })
+  const remainingRef = useRef(remaining)
+  const autoRepeatRef = useRef(autoRepeat)
+  const cycleCountRef = useRef(cycleCount)
+  const maxCyclesRef = useRef(0)
+  const timerRef = useRef<number | null>(null)
+  const pulseTimeout = useRef<number | null>(null)
+  const labelInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    autoRepeatRef.current = autoRepeat
+  }, [autoRepeat])
+
+  useEffect(() => {
+    cycleCountRef.current = cycleCount
+  }, [cycleCount])
+
+  useEffect(() => {
+    const parsed = Number.parseInt(maxCycles, 10)
+
+    maxCyclesRef.current = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  }, [maxCycles])
+
+  useEffect(() => {
+    remainingRef.current = remaining
+  }, [remaining])
+
+  useEffect(() => {
+    onStateChange?.({ remaining, total: totalSeconds, isRunning })
+  }, [isRunning, onStateChange, remaining, totalSeconds])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORED_PRESETS_KEY, JSON.stringify(savedPresets))
+    } catch {
+      // Best-effort persistence.
+    }
+  }, [savedPresets])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORED_SUBTASKS_KEY, JSON.stringify(subtasks))
+    } catch {
+      // Best-effort persistence.
+    }
+  }, [subtasks])
+
+  useEffect(() => {
+    if (!isRunning) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+
+      return
+    }
+
+    const tick = () => {
+      const current = remainingRef.current
+
+      if (current <= 1) {
+        setRemaining(0)
+        setIsRunning(false)
+        timerRef.current = null
+        setPulse(true)
+        pulseTimeout.current = window.setTimeout(() => setPulse(false), 900)
+        playTimerChime()
+
+        if (autoRepeatRef.current) {
+          const max = maxCyclesRef.current
+          const count = cycleCountRef.current + 1
+
+          setCycleCount(count)
+
+          if (max === 0 || count < max) {
+            timerRef.current = window.setTimeout(() => {
+              setRemaining(totalSeconds)
+              setIsRunning(true)
+            }, 1200)
+          }
+        }
+
+        return
+      }
+
+      setRemaining(current - 1)
+      timerRef.current = window.setTimeout(tick, 1000)
+    }
+
+    timerRef.current = window.setTimeout(tick, 1000)
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [isRunning, totalSeconds])
+
+  const parseCustom = (): number | null => {
+    const h = Number.parseInt(hours, 10)
+    const m = Number.parseInt(minutes, 10)
+    const s = Number.parseInt(seconds, 10)
+    const total = (Number.isFinite(h) ? h : 0) * 3600 + (Number.isFinite(m) ? m : 0) * 60 + (Number.isFinite(s) ? s : 0)
+
+    return total > 0 && total <= 86400 ? total : null
+  }
+
+  const applyPreset = (presetSeconds: number, presetLabel?: string) => {
+    const total = presetSeconds
+    const hrs = Math.floor(total / 3600)
+    const mins = Math.floor((total % 3600) / 60)
+    const secs = total % 60
+
+    setRemaining(total)
+    setTotalSeconds(total)
+    setHours(String(hrs))
+    setMinutes(String(mins))
+    setSeconds(String(secs))
+    setIsRunning(false)
+    setPulse(false)
+    setCycleCount(0)
+
+    if (presetLabel) {
+      setLabel(presetLabel)
+    }
+  }
+
+  const commitCustom = () => {
+    const total = parseCustom()
+
+    if (total !== null) {
+      setRemaining(total)
+      setTotalSeconds(total)
+      setIsRunning(false)
+      setPulse(false)
+    }
+  }
+
+  const savePreset = () => {
+    const total = parseCustom() ?? totalSeconds
+    const presetLabel = label.trim() || `${Math.floor(total / 60)}m`
+
+    if (savedPresets.some((preset) => preset.seconds === total)) {
+      return
+    }
+
+    setSavedPresets((current) => [...current, { label: presetLabel, seconds: total }])
+  }
+
+  const removeSavedPreset = (seconds: number) => {
+    setSavedPresets((current) => current.filter((preset) => preset.seconds !== seconds))
+  }
+
+  const addSubtask = () => {
+    const text = subtaskDraft.trim()
+
+    if (!text) {
+      return
+    }
+
+    setSubtasks((current) => [...current, { id: Date.now(), text, done: false }])
+    setSubtaskDraft('')
+  }
+
+  const toggleSubtask = (id: number) => {
+    setSubtasks((current) =>
+      current.map((subtask) => (subtask.id === id ? { ...subtask, done: !subtask.done } : subtask)),
+    )
+  }
+
+  const removeSubtask = (id: number) => {
+    setSubtasks((current) => current.filter((subtask) => subtask.id !== id))
+  }
+
+  const clearSession = () => {
+    setIsRunning(false)
+    setRemaining(totalSeconds)
+    setPulse(false)
+    setCycleCount(0)
+    setLabel('')
+    setSubtasks([])
+  }
+
+  const editingLabel = () => {
+    labelInputRef.current?.focus()
+    labelInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  const displayHours = Math.floor(remaining / 3600)
+  const displayMinutes = Math.floor((remaining % 3600) / 60)
+  const displaySeconds = remaining % 60
+  const maxCyclesNum = Number.parseInt(maxCycles, 10)
+  const hasCycleLimit = autoRepeat && Number.isFinite(maxCyclesNum) && maxCyclesNum > 0
+  const cycleLabel = hasCycleLimit ? `Cycle ${cycleCount}/${maxCyclesNum}` : null
+  const progressFraction = totalSeconds === 0 ? 0 : remaining / totalSeconds
+  const isLowTime = remaining <= 60 && totalSeconds > 60
+
+  return (
+    <div className={`toolkit-timer${zenMode ? ' is-zen' : ''}`}>
+      <div className="toolkit-timer-config">
+        <div className="toolkit-timer-section">
+          <span className="toolkit-timer-section-label">// Quick presets</span>
+          <div className="toolkit-timer-presets">
+            {[
+              { seconds: 5 * 60, label: '5 min' },
+              { seconds: 10 * 60, label: '10 min' },
+              { seconds: 15 * 60, label: '15 min' },
+              { seconds: 25 * 60, label: 'Pomodoro' },
+              { seconds: 30 * 60, label: '30 min' },
+              { seconds: 60 * 60, label: '1 hour' },
+            ].map((preset) => (
+              <button
+                type="button"
+                key={preset.label}
+                className={`${totalSeconds === preset.seconds && remaining === totalSeconds && !isRunning ? 'is-active' : ''}`}
+                onClick={() => applyPreset(preset.seconds, preset.label === 'Pomodoro' ? 'Pomodoro' : undefined)}
+              >
+                {preset.label}
+              </button>
+            ))}
+            {savedPresets.map((preset) => (
+              <button
+                type="button"
+                key={`${preset.seconds}-${preset.label}`}
+                className={`${totalSeconds === preset.seconds && remaining === totalSeconds && !isRunning ? 'is-active' : ''}`}
+                onClick={() => applyPreset(preset.seconds, preset.label)}
+              >
+                {preset.label}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Remove preset ${preset.label}`}
+                  className="toolkit-preset-remove"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    removeSavedPreset(preset.seconds)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.stopPropagation()
+                      removeSavedPreset(preset.seconds)
+                    }
+                  }}
+                >
+                  <X size={10} />
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="toolkit-timer-section">
+          <span className="toolkit-timer-section-label">// Custom time</span>
+          <div className="toolkit-timer-custom">
+            <label>
+              <span>Hours</span>
+              <input
+                aria-label="Hours"
+                inputMode="numeric"
+                maxLength={2}
+                value={hours}
+                onChange={(event) => setHours(event.target.value)}
+                onBlur={commitCustom}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    commitCustom()
+                  }
+                }}
+              />
+            </label>
+            <label>
+              <span>Minutes</span>
+              <input
+                aria-label="Minutes"
+                inputMode="numeric"
+                maxLength={2}
+                value={minutes}
+                onChange={(event) => setMinutes(event.target.value)}
+                onBlur={commitCustom}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    commitCustom()
+                  }
+                }}
+              />
+            </label>
+            <label>
+              <span>Seconds</span>
+              <input
+                aria-label="Seconds"
+                inputMode="numeric"
+                maxLength={2}
+                value={seconds}
+                onChange={(event) => setSeconds(event.target.value)}
+                onBlur={commitCustom}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    commitCustom()
+                  }
+                }}
+              />
+            </label>
+            <button type="button" className="toolkit-custom-set" onClick={commitCustom}>
+              Apply
+            </button>
+          </div>
+        </div>
+
+        <div className="toolkit-timer-section">
+          <span className="toolkit-timer-section-label">Timer label (optional)</span>
+          <input
+            ref={labelInputRef}
+            className="toolkit-timer-label-input"
+            aria-label="Timer label"
+            maxLength={40}
+            placeholder="e.g. 4 AM work"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+          />
+        </div>
+
+        <label className="toolkit-timer-repeat">
+          <input
+            type="checkbox"
+            checked={autoRepeat}
+            onChange={(event) => setAutoRepeat(event.target.checked)}
+          />
+          <span>Auto-repeat cycle (rings & restarts)</span>
+          {autoRepeat ? (
+            <input
+              className="toolkit-timer-cycle-input"
+              aria-label="Max cycles, 0 for unlimited"
+              inputMode="numeric"
+              maxLength={3}
+              placeholder="∞"
+              value={maxCycles}
+              onChange={(event) => setMaxCycles(event.target.value)}
+            />
+          ) : null}
+        </label>
+
+        <div className="toolkit-timer-chrome-actions">
+          <button type="button" onClick={savePreset}>
+            <Star size={12} />
+            Save preset
+          </button>
+          <button
+            type="button"
+            className={zenMode ? 'is-active' : ''}
+            onClick={() => setZenMode((open) => !open)}
+          >
+            <Sparkles size={12} />
+            Zen focus
+          </button>
+        </div>
+      </div>
+
+      <div className="toolkit-timer-display-panel">
+        <div className="toolkit-timer-display-head">
+          <span className="toolkit-timer-display-badge">
+            <i />
+            {label.trim() || 'Focus timer'}
+          </span>
+          {cycleLabel ? <span className="toolkit-timer-cycle-badge">{cycleLabel}</span> : null}
+          {zenMode ? (
+            <button type="button" className="toolkit-timer-zen-exit" onClick={() => setZenMode(false)}>
+              Exit zen
+            </button>
+          ) : null}
+        </div>
+
+        <div className="toolkit-timer-display" aria-live={remaining === 0 ? 'assertive' : 'off'}>
+          <span className={`toolkit-timer-digits ${pulse ? 'is-pulse' : ''} ${isLowTime ? 'is-low' : ''} ${remaining === 0 ? 'is-done' : ''}`}>
+            {String(displayHours).padStart(2, '0')}
+            <i>:</i>
+            {String(displayMinutes).padStart(2, '0')}
+            <i>:</i>
+            {String(displaySeconds).padStart(2, '0')}
+          </span>
+        </div>
+        <div className="toolkit-timer-progress" aria-hidden="true">
+          <span
+            className={`${isLowTime ? 'is-low' : ''} ${remaining === 0 ? 'is-done' : ''}`}
+            style={{ width: `${Math.round(progressFraction * 100)}%` }}
+          />
+        </div>
+
+        <div className="toolkit-timer-subtasks">
+          {subtasks.length > 0 ? (
+            <ul className="toolkit-timer-subtask-list">
+              {subtasks.map((subtask) => (
+                <li key={subtask.id} className={subtask.done ? 'is-done' : ''}>
+                  <button
+                    type="button"
+                    className="toolkit-timer-subtask-check"
+                    aria-label={subtask.done ? 'Mark as not done' : 'Mark as done'}
+                    onClick={() => toggleSubtask(subtask.id)}
+                  >
+                    {subtask.done ? <Check size={11} /> : null}
+                  </button>
+                  <span className="toolkit-timer-subtask-text">{subtask.text}</span>
+                  <button
+                    type="button"
+                    className="toolkit-timer-subtask-remove"
+                    aria-label={`Remove ${subtask.text}`}
+                    onClick={() => removeSubtask(subtask.id)}
+                  >
+                    <X size={11} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="toolkit-timer-subtask-add">
+            <input
+              aria-label="New subtask"
+              maxLength={80}
+              placeholder="New subtask..."
+              value={subtaskDraft}
+              onChange={(event) => setSubtaskDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  addSubtask()
+                }
+              }}
+            />
+            <button type="button" aria-label="Add subtask" onClick={addSubtask}>
+              <Plus size={14} />
+            </button>
+          </div>
+        </div>
+
+        <div className="toolkit-timer-actions">
+          <button
+            type="button"
+            className="toolkit-timer-primary"
+            onClick={() => setIsRunning((open) => !open)}
+          >
+            {isRunning ? <Pause size={13} /> : <Play size={13} />}
+            {isRunning ? 'Pause' : 'Start'}
+          </button>
+          <button
+            type="button"
+            className="toolkit-timer-icon"
+            aria-label="Edit label"
+            onClick={editingLabel}
+          >
+            <Pencil size={14} />
+          </button>
+          <button
+            type="button"
+            className="toolkit-timer-icon"
+            aria-label="Reset timer"
+            onClick={() => {
+              setIsRunning(false)
+              setRemaining(totalSeconds)
+              setPulse(false)
+              setCycleCount(0)
+            }}
+          >
+            <RotateCcw size={14} />
+          </button>
+          <button
+            type="button"
+            className="toolkit-timer-icon"
+            aria-label="Clear session"
+            onClick={clearSession}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ToolkitColorTool() {
+  const [hex, setHex] = useState('#4f7cff')
+  const [recent, setRecent] = useState<string[]>(loadRecentColors)
+  const [hasEyedropper] = useState(() => 'EyeDropper' in window)
+
+  const pickColor = (value: string) => {
+    setHex(value)
+    setRecent(saveRecentColor(value))
+  }
+
+  const pickFromScreen = async () => {
+    try {
+      const picker = new (
+        window as unknown as {
+          EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> }
+        }
+      ).EyeDropper()
+      const result = await picker.open()
+
+      pickColor(result.sRGBHex)
+    } catch {
+      // User canceled the eyedropper.
+    }
+  }
+
+  const text = textOn(hex)
+  const rgb = hexToRgbString(hex)
+  const hsl = hexToHslString(hex)
+
+  return (
+    <div className="toolkit-color">
+      <div className="toolkit-color-preview" style={{ backgroundColor: hex }}>
+        <span
+          className="toolkit-color-preview-label"
+          style={{ color: text }}
+          aria-hidden="true"
+        >
+          Aa
+        </span>
+        <input
+          aria-label="Pick color"
+          type="color"
+          value={hex}
+          onChange={(event) => pickColor(event.target.value)}
+        />
+      </div>
+
+      <div className="toolkit-color-values">
+        <button
+          type="button"
+          className="toolkit-color-hex-copy"
+          aria-label={`Copy ${hex} to clipboard`}
+          onClick={() => void navigator.clipboard?.writeText(hex)}
+        >
+          {hex}
+        </button>
+        {rgb ? (
+          <button
+            type="button"
+            className="toolkit-color-format"
+            aria-label={`Copy ${rgb} to clipboard`}
+            onClick={() => void navigator.clipboard?.writeText(rgb)}
+          >
+            {rgb}
+          </button>
+        ) : null}
+        {hsl ? (
+          <button
+            type="button"
+            className="toolkit-color-format"
+            aria-label={`Copy ${hsl} to clipboard`}
+            onClick={() => void navigator.clipboard?.writeText(hsl)}
+          >
+            {hsl}
+          </button>
+        ) : null}
+      </div>
+
+      {hasEyedropper ? (
+        <button
+          type="button"
+          className="toolkit-color-eyedropper"
+          aria-label="Pick color from screen"
+          onClick={() => void pickFromScreen()}
+        >
+          <Pipette size={13} />
+        </button>
+      ) : null}
+
+      {recent.length > 0 ? (
+        <div className="toolkit-color-recent">
+          <span className="toolkit-timer-section-label">Recent</span>
+          <div className="toolkit-color-recent-chips">
+            {recent.map((color) => (
+              <button
+                type="button"
+                key={color}
+                className={
+                  color === hex ? 'is-active' : ''
+                }
+                aria-label={`Select ${color}`}
+                onClick={() => setHex(color)}
+              >
+                <span style={{ backgroundColor: color }} />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ToolkitCaseConverter() {
+  const [text, setText] = useState('')
+
+  const transforms: Array<[string, (value: string) => string]> = [
+    ['UPPER', (value) => value.toUpperCase()],
+    ['lower', (value) => value.toLowerCase()],
+    ['Title', (value) =>
+      value.replace(/\w\S*/g, (word) => 
+        word.charAt(0).toUpperCase() + word.slice(1).toLowerCase(),
+      )],
+    ['Sentence', (value) =>
+      value
+        .toLowerCase()
+        .replace(/(^\s*\w|[.!?]\s+\w)/g, (match) => match.toUpperCase())],
+    ['kebab-case', (value) =>
+      value
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')],
+  ]
+
+  return (
+    <div className="toolkit-text">
+      <textarea
+        aria-label="Text to transform"
+        placeholder="Paste text here..."
+        rows={2}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div className="toolkit-button-row">
+        {transforms.map(([label, transform]) => (
+          <button
+            type="button"
+            key={label}
+            disabled={!text.trim()}
+            onClick={() => setText(transform(text))}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={!text.trim()}
+          onClick={() => void navigator.clipboard?.writeText(text)}
+        >
+          Copy
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ToolkitPanel({
+  onTimerStateChange,
+}: {
+  onTimerStateChange?: (state: FocusTimerState) => void
+}) {
+  return (
+    <div className="section-content">
+      <div className="section-content-inner toolkit-panel">
+        <ToolkitCard icon={<Timer size={13} />} title="Focus timer">
+          <ToolkitFocusTimer onStateChange={onTimerStateChange} />
+        </ToolkitCard>
+        <ToolkitCard icon={<Pipette size={13} />} title="Colors">
+          <ToolkitColorTool />
+        </ToolkitCard>
+        <ToolkitCard icon={<CaseSensitive size={13} />} title="Text tools">
+          <ToolkitCaseConverter />
+        </ToolkitCard>
+      </div>
+    </div>
+  )
+}
+
+let appIconQueue: Promise<unknown> = Promise.resolve()
+
+function enqueueAppIconExtraction(path: string): Promise<string> {
+  const request = appIconQueue.then(async () => {
+    const { invoke } = await import('@tauri-apps/api/core')
+
+    return invoke<string>('extract_app_icon', { path })
+  })
+
+  appIconQueue = request.catch(() => undefined)
+
+  return request
+}
+
+function AppTile({
+  app,
+  index,
+  isNative,
+  isDragTarget,
+  onDragStart,
+  onDragEnter,
+  onDrop,
+  onLaunch,
+  onUnpin,
+  onIconReady,
+}: {
+  app: PinnedApp
+  index: number
+  isNative: boolean
+  isDragTarget: boolean
+  onDragStart: (index: number) => void
+  onDragEnter: (index: number) => void
+  onDrop: () => void
+  onLaunch: (path: string) => void
+  onUnpin: (id: string) => void
+  onIconReady: (id: string, dataUrl: string) => void
+}) {
+  const [iconFailed, setIconFailed] = useState(false)
+
+  useEffect(() => {
+    if (!isNative || app.iconDataUrl || iconFailed) {
+      return
+    }
+
+    let cancelled = false
+
+    const extractIcon = async () => {
+      try {
+        const dataUrl = await enqueueAppIconExtraction(app.path)
+
+        if (!cancelled) {
+          onIconReady(app.id, dataUrl)
+        }
+      } catch {
+        if (!cancelled) {
+          setIconFailed(true)
+        }
+      }
+    }
+
+    void extractIcon()
+
+    return () => {
+      cancelled = true
+    }
+  }, [app.iconDataUrl, app.id, app.path, iconFailed, isNative, onIconReady])
+
+  return (
+    <div
+      className={`app-tile ${isDragTarget ? 'is-drag-target' : ''}`}
+      draggable
+      onDragStart={() => onDragStart(index)}
+      onDragEnter={() => onDragEnter(index)}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={onDrop}
+      onDragEnd={onDrop}
+    >
+      <button
+        type="button"
+        className="app-tile-launch"
+        title={isNative ? app.name : `${app.name} (launch in desktop app)`}
+        onClick={() => onLaunch(app.path)}
+      >
+        {app.iconDataUrl ? (
+          <img src={app.iconDataUrl} alt="" draggable={false} />
+        ) : (
+          <span className="app-tile-badge" aria-hidden="true">
+            {app.name.charAt(0).toUpperCase()}
+          </span>
+        )}
+        <span className="app-tile-name">{app.name}</span>
+      </button>
+      <button
+        type="button"
+        className="delete-button app-tile-unpin"
+        aria-label={`Unpin ${app.name}`}
+        onClick={() => onUnpin(app.id)}
+      >
+        <X size={11} />
+      </button>
+    </div>
+  )
+}
+
+function AppsPanel({
+  apps,
+  isNative,
+  sheetOpen,
+  onSheetClose,
+  onPin,
+  onUnpin,
+  onReorder,
+  onLaunch,
+  onIconReady,
+}: {
+  apps: PinnedApp[]
+  isNative: boolean
+  sheetOpen: boolean
+  onSheetClose: () => void
+  onPin: (app: { name: string; path: string }) => void
+  onUnpin: (id: string) => void
+  onReorder: (fromIndex: number, toIndex: number) => void
+  onLaunch: (path: string) => void
+  onIconReady: (id: string, dataUrl: string) => void
+}) {
+  const [scanList, setScanList] = useState<StartMenuApp[] | null>(null)
+  const [scanError, setScanError] = useState('')
+  const [query, setQuery] = useState('')
+  const [dragFromIndex, setDragFromIndex] = useState<number | null>(null)
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (!sheetOpen || !isNative || scanList || scanError) {
+      return
+    }
+
+    let cancelled = false
+
+    const scan = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core')
+        const found = await invoke<StartMenuApp[]>('list_start_menu_apps')
+
+        if (!cancelled) {
+          setScanList(found)
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setScanError(
+            error instanceof Error ? error.message : 'Could not list apps.',
+          )
+        }
+      }
+    }
+
+    void scan()
+
+    return () => {
+      cancelled = true
+    }
+  }, [isNative, scanError, scanList, sheetOpen])
+
+  const pinnedPaths = useMemo(
+    () => new Set(apps.map((app) => app.path)),
+    [apps],
+  )
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredScan =
+    scanList === null
+      ? []
+      : normalizedQuery
+        ? scanList.filter((entry) =>
+            entry.name.toLowerCase().includes(normalizedQuery),
+          )
+        : scanList
+
+  const finishDrag = () => {
+    if (
+      dragFromIndex !== null &&
+      dragOverIndex !== null &&
+      dragFromIndex !== dragOverIndex
+    ) {
+      onReorder(dragFromIndex, dragOverIndex)
+    }
+
+    setDragFromIndex(null)
+    setDragOverIndex(null)
+  }
+
+  return (
+    <div className="section-content">
+      <div className="section-content-inner apps-panel">
+        {!isNative ? (
+          <p className="panel-hint">
+            App launching works in the desktop build.
+          </p>
+        ) : null}
+        {apps.length > 0 ? (
+          <div className="apps-grid" role="list">
+            {apps.map((app, index) => (
+              <AppTile
+                key={app.id}
+                app={app}
+                index={index}
+                isNative={isNative}
+                isDragTarget={dragOverIndex === index && dragFromIndex !== index}
+                onDragStart={setDragFromIndex}
+                onDragEnter={(entered) => {
+                  if (dragFromIndex !== null) {
+                    setDragOverIndex(entered)
+                  }
+                }}
+                onDrop={finishDrag}
+                onLaunch={onLaunch}
+                onUnpin={onUnpin}
+                onIconReady={onIconReady}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="empty-task-list">
+            <LayoutGrid size={14} />
+            <span>Pin apps for one-click launch.</span>
+          </div>
+        )}
+        <p className="panel-hint">Drag tiles to rearrange.</p>
+
+        {sheetOpen ? (
+          <div className="apps-sheet" role="dialog" aria-label="Add apps">
+            <div className="apps-sheet-head">
+              <strong>Add apps</strong>
+              <button
+                type="button"
+                aria-label="Close add apps"
+                onClick={onSheetClose}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <input
+              aria-label="Search apps"
+              placeholder="Search your apps..."
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="apps-scan-list">
+              {!isNative ? (
+                <p className="panel-hint">Open the desktop app to scan.</p>
+              ) : scanError ? (
+                <p className="panel-hint">{scanError}</p>
+              ) : scanList === null ? (
+                <p className="panel-hint">Scanning Start Menu...</p>
+              ) : filteredScan.length === 0 ? (
+                <p className="panel-hint">No apps match.</p>
+              ) : (
+                filteredScan.map((entry) => {
+                  const pinned = pinnedPaths.has(entry.path)
+
+                  return (
+                    <div className="apps-scan-row" key={entry.path}>
+                      <span className="apps-scan-name">{entry.name}</span>
+                      <button
+                        type="button"
+                        aria-label={
+                          pinned ? `Unpin ${entry.name}` : `Pin ${entry.name}`
+                        }
+                        aria-pressed={pinned}
+                        className={`custom-list-pin ${pinned ? 'is-pinned' : ''}`}
+                        onClick={() =>
+                          pinned
+                            ? onUnpin(
+                                apps.find((app) => app.path === entry.path)
+                                  ?.id ?? '',
+                              )
+                            : onPin(entry)
+                        }
+                      >
+                        <Pin size={12} />
+                      </button>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
 }
 
 export default App
