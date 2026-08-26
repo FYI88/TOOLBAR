@@ -65,12 +65,12 @@ test('sidebar opens and completed-task visibility is configurable', async ({
   await expect(page.getByText('Image strength', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Theme preset' }).click()
-  await expect(page.getByRole('option')).toHaveCount(6)
+  await expect(page.getByRole('option')).toHaveCount(7)
   await expect(page.getByRole('option', { name: 'Choose Lumen' })).toHaveCount(0)
   await expect(page.getByRole('option', { name: 'Choose Graphite' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Switch to dark mode' }).click()
   await page.getByRole('button', { name: 'Theme preset' }).click()
-  await expect(page.getByRole('option')).toHaveCount(6)
+  await expect(page.getByRole('option')).toHaveCount(7)
   await expect(page.getByRole('option', { name: 'Choose Smoke' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Choose Graphite' }).click()
   await expect(page.locator('.workspace')).toHaveClass(/theme-dark/)
@@ -267,7 +267,7 @@ test('sidebar opens and completed-task visibility is configurable', async ({
   await customList.getByLabel('Add a task to Planner').fill('Pinned task')
   await customList.locator('.submit-task').click()
   await customList.getByRole('button', { name: 'Show Planner on Today' }).click()
-  await page.getByRole('button', { name: 'Jump to Today' }).click()
+  await page.locator('.sidebar-rail').getByRole('button', { name: /Today/ }).click()
   await expect(page.locator('.view-stack')).toHaveAttribute(
     'data-motion',
     /forward|backward/,
@@ -290,7 +290,7 @@ test('sidebar opens and completed-task visibility is configurable', async ({
   await page.getByText('Show completed', { exact: true }).click()
   await expect(page.getByLabel('Show completed')).toBeChecked()
   await page.getByRole('button', { name: 'Close settings' }).click()
-  await page.getByRole('button', { name: 'Jump to Today' }).click()
+  await page.locator('.sidebar-rail').getByRole('button', { name: /Today/ }).click()
   await expect(page.getByText('Capture inbox', { exact: true })).toBeVisible()
 
   expect(consoleMessages).toEqual([])
@@ -388,7 +388,7 @@ test('due reminders badge the closed handle without opening the sidebar', async 
   await expect(reminderToast).toBeVisible()
   await expect(reminderToast.locator('.reminder-toast-copy strong')).toHaveCSS(
     'color',
-    'rgb(17, 19, 24)',
+    'rgb(23, 26, 33)',
   )
   await expect(
     reminderToast.getByRole('button', {

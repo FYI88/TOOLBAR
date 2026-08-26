@@ -26,6 +26,12 @@
   --task-gap: 7px;
   --task-title-size: 12.5px;
   --task-meta-size: 11px;
+  --icon-xs: 14px;
+  --icon-sm: 16px;
+  --icon-md: 18px;
+  --icon-lg: 21px;
+  --hairline: color-mix(in srgb, var(--line) 72%, transparent);
+  --rail-icon-size: 19px;
   --workspace-bg:
     radial-gradient(circle at 16% 12%, rgba(37, 99, 235, 0.05), transparent 36%),
     radial-gradient(circle at 78% 88%, rgba(240, 140, 47, 0.03), transparent 38%),
@@ -1820,6 +1826,9 @@ kbd {
 }
 
 .sidebar-rail button svg {
+  width: var(--rail-icon-size);
+  height: var(--rail-icon-size);
+  stroke-width: 1.75;
   transition:
     color 180ms var(--ease-out),
     transform 240ms var(--ease-out-soft);
@@ -2090,17 +2099,15 @@ kbd {
   display: grid;
   grid-template-columns: repeat(var(--focus-segments, 12), 1fr);
   gap: 3px;
-  height: 8px;
+  height: 9px;
   align-items: stretch;
-  padding: 2px 3px;
-  border: 1px solid var(--line);
+  padding: 2px;
+  border: 1px solid var(--hairline);
   border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.34), transparent),
-    var(--range-track);
+  background: var(--range-track);
   box-shadow:
-    inset 0 1px 2px rgba(17, 24, 39, 0.08),
-    0 1px 0 rgba(255, 255, 255, 0.42);
+    inset 0 1px 2px rgba(17, 24, 39, 0.06),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18);
   animation: panel-piece-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -2108,8 +2115,8 @@ kbd {
   display: block;
   min-width: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--range-track) 72%, transparent);
-  box-shadow: inset 0 1px 1px rgba(17, 24, 39, 0.06);
+  background: color-mix(in srgb, var(--range-track) 64%, var(--surface-hover) 36%);
+  box-shadow: inset 0 1px 1px rgba(17, 24, 39, 0.05);
 }
 
 .focus-strip span.is-filled {
@@ -4229,7 +4236,9 @@ kbd {
 
 .calendar-weekdays {
   gap: 4px;
-  padding: 4px 2px 6px;
+  padding: 4px 2px 7px;
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 2px;
 }
 
 .calendar-weekdays span {
@@ -4244,16 +4253,19 @@ kbd {
 }
 
 .calendar-grid {
-  gap: 3px;
+  gap: 4px;
 }
 
 .calendar-grid button {
   aspect-ratio: 1;
   min-width: 0;
+  min-height: 36px;
   display: grid;
-  place-items: center;
-  gap: 2px;
-  padding: 2px;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 3px 2px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   border: 1px solid transparent;
@@ -4279,13 +4291,13 @@ kbd {
 
 .calendar-grid button.is-muted {
   color: var(--muted);
-  opacity: 0.42;
+  opacity: 0.4;
 }
 
 .calendar-grid button.is-today {
   color: var(--accent-strong);
-  border-color: transparent;
-  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  border-color: color-mix(in srgb, var(--accent-line) 72%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 64%, transparent);
 }
 
 .calendar-grid button.is-today span {
@@ -4297,7 +4309,9 @@ kbd {
   color: var(--task-bg);
   border-color: var(--accent);
   background: var(--accent);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow:
+    0 4px 12px color-mix(in srgb, var(--accent) 28%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .calendar-grid button.is-selected em {
@@ -4307,17 +4321,15 @@ kbd {
 
 .calendar-grid button.has-event:not(.is-selected)::after {
   content: '';
-  width: 4px;
-  height: 4px;
+  width: 14px;
+  height: 2px;
   border-radius: 999px;
   background: var(--accent);
-  margin-top: -2px;
-  box-shadow: 0 0 0 0 transparent;
   transition: transform 180ms var(--ease-out);
 }
 
 .calendar-grid button.has-event:not(.is-selected):hover::after {
-  transform: scale(1.2);
+  transform: scaleX(1.15);
 }
 
 .calendar-grid button.is-today.has-event:not(.is-selected)::after {
@@ -5082,12 +5094,11 @@ kbd {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   overflow: visible;
-  padding: 7px 7px 7px 8px;
+  padding: 7px 9px 7px 10px;
   border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: 11px;
   background: transparent;
   box-shadow: var(--row-shadow);
   transition:
@@ -5097,15 +5108,31 @@ kbd {
     transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.task-row:last-child {
-  border-bottom: 0;
+.task-row + .task-row {
+  margin-top: 2px;
+}
+
+.task-row::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 9px;
+  bottom: -1px;
+  height: 1px;
+  background: var(--hairline);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.task-row:last-child::after {
+  display: none;
 }
 
 .task-row::before {
   content: '';
   position: absolute;
   inset: 9px auto 9px 0;
-  width: 2px;
+  width: 3px;
   border-radius: 999px;
   background: transparent;
   opacity: 0;
@@ -5117,12 +5144,14 @@ kbd {
 .task-row.priority-focus::before {
   background: var(--accent);
   opacity: 1;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
 .task-row:hover {
   z-index: 6;
   background: var(--row-hover-bg);
-  box-shadow: none;
+  border-color: var(--row-hover-border);
+  box-shadow: 0 6px 16px rgba(17, 24, 39, 0.06);
 }
 
 .task-row:hover .check-button {
@@ -5191,6 +5220,9 @@ kbd {
 .priority-dot,
 .reminder-button svg,
 .delete-button svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  stroke-width: 1.75;
   transition:
     opacity 160ms ease,
     transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -7680,14 +7712,14 @@ kbd {
 }
 
 /* --- Progress strip gradient --- */
-.focus-strip span {
+.focus-strip span.is-filled {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 75%, var(--muted)));
   position: relative;
   overflow: hidden;
 }
 
-.focus-strip span::after {
+.focus-strip span.is-filled::after {
   content: '';
   position: absolute;
   inset: 0;
