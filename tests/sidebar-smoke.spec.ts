@@ -109,6 +109,7 @@ test('sidebar opens and completed-task visibility is configurable', async ({
   if (todayLayoutBox && listsLayoutBox) {
     await page.mouse.move(todayLayoutBox.x + 12, todayLayoutBox.y + 17)
     await page.mouse.down()
+    await expect(todayLayoutRow).toHaveClass(/is-dragging/)
     await page.mouse.move(listsLayoutBox.x + 12, listsLayoutBox.y + 17, {
       steps: 6,
     })
