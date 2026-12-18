@@ -100,24 +100,17 @@ test('sidebar opens and completed-task visibility is configurable', async ({
   const listsLayoutRow = page.locator('.section-order-row').filter({
     hasText: 'Lists',
   })
-  const todayLayoutBox = await todayLayoutRow.boundingBox()
-  const listsLayoutBox = await listsLayoutRow.boundingBox()
+  const todayGrip = todayLayoutRow.locator('.section-order-grip')
+  const listsGrip = listsLayoutRow.locator('.section-order-grip')
 
-  expect(todayLayoutBox).not.toBeNull()
-  expect(listsLayoutBox).not.toBeNull()
-
-  if (todayLayoutBox && listsLayoutBox) {
-    await page.mouse.move(todayLayoutBox.x + 12, todayLayoutBox.y + 17)
-    await page.mouse.down()
-    await expect(todayLayoutRow).toHaveClass(/is-dragging/)
-    await page.mouse.move(listsLayoutBox.x + 12, listsLayoutBox.y + 17, {
-      steps: 6,
-    })
-    await page.mouse.up()
-    await expect(page.locator('.section-order-row').nth(2)).toContainText(
-      'Today',
-    )
-  }
+  await todayGrip.hover()
+  await page.mouse.down()
+  await expect(todayLayoutRow).toHaveClass(/is-dragging/)
+  await listsGrip.hover()
+  await page.mouse.up()
+  await expect(page.locator('.section-order-row').nth(2)).toContainText(
+    'Today',
+  )
   await page.getByRole('button', { name: 'Move Today up' }).click()
 
   await page.getByText('Show completed', { exact: true }).click()
